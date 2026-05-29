@@ -161,7 +161,31 @@ GIT_TERMINAL_PROMPT=0 git ls-remote https://github.com/your-owner/your-private-r
 成功時:  
 refs が表示される（ユーザー名/パスワード入力なし）
 
-### 4-3. clone/pull/push テスト
+### 4-３. GitHub App 名義で履歴に残すための commit 設定
+
+GitHub App が commit / push したように見える履歴にしたい場合、
+commit author を bot 形式で設定します。
+
+`your-app-slug` は GitHub App 作成時の App 名（slug）に置き換えてください。
+
+```bash
+# このリポジトリだけ設定（推奨）
+git config --local user.name  "your-app-slug[bot]"
+git config --local user.email "your-app-slug[bot]@users.noreply.github.com"
+
+# 全リポジトリで使う場合
+# git config --global user.name  "your-app-slug[bot]"
+# git config --global user.email "your-app-slug[bot]@users.noreply.github.com"
+```
+
+設定確認:
+
+```bash
+git config --local --get user.name
+git config --local --get user.email
+```
+
+### 4-４. clone/pull/push テスト
 
 ```bash
 git clone https://github.com/your-owner/your-private-repo.git
