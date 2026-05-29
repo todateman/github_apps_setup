@@ -33,15 +33,16 @@ info()    { printf '\033[1;32m[setup]\033[0m %s\n' "$*"; }
 warn()    { printf '\033[1;33m[warn]\033[0m  %s\n' "$*" >&2; }
 err()     { printf '\033[1;31m[error]\033[0m %s\n' "$*" >&2; exit 1; }
 heading() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
+current_os() { uname -s; }
 
 ensure_unix_newlines() {
   # CRLF/BOM を検知したら明示的に停止し、修正手順を表示する。
   if [[ "$(LC_ALL=C head -c 3 "$0")" == $'\xEF\xBB\xBF' ]]; then
-    err "このスクリプトは UTF-8 BOM を含んでいます。\n修正: sed -i '1s/^\\xEF\\xBB\\xBF//' $0\nその後: bash $0"
+    err "このスクリプトは UTF-8 BOM を含んでいます。\n修正: perl -0pi -e 's/^\\x{EF}\\x{BB}\\x{BF}//' $0\nその後: bash $0"
   fi
 
   if LC_ALL=C grep -q $'\r' "$0"; then
-    err "このスクリプトは CRLF (\\r\\n) を含んでいます。\n修正: sed -i 's/\\r$//' $0\nその後: bash $0"
+    err "このスクリプトは CRLF (\\r\\n) を含んでいます。\n修正: perl -0pi -e 's/\\r\\n/\\n/g' $0\nその後: bash $0"
   fi
 }
 
@@ -65,13 +66,18 @@ run_privileged() {
 }
 
 pkg_for_cmd() {
-  case "$1" in
-    openssl) echo "openssl" ;;
-    curl)    echo "curl" ;;
-    jq)      echo "jq" ;;
-    git)     echo "git" ;;
-    date)    echo "coreutils" ;;
-    *)       return 1 ;;
+  local manager="$1" cmd="$2"
+
+  case "$manager:$cmd" in
+    apt:openssl)  echo "openssl" ;;
+    apt:curl)     echo "curl" ;;
+    apt:jq)       echo "jq" ;;
+    apt:git)      echo "git" ;;
+    brew:openssl) echo "openssl@3" ;;
+    brew:curl)    echo "curl" ;;
+    brew:jq)      echo "jq" ;;
+    brew:git)     echo "git" ;;
+    *)            return 1 ;;
   esac
 }
 
@@ -85,7 +91,7 @@ install_missing_deps_apt() {
   require_root_or_sudo
 
   for cmd in "${missing[@]}"; do
-    if pkg=$(pkg_for_cmd "$cmd"); then
+    if pkg=$(pkg_for_cmd apt "$cmd"); then
       packages+=("$pkg")
     else
       err "自動インストール対象外のコマンドです: $cmd"
@@ -98,6 +104,48 @@ install_missing_deps_apt() {
 
   info "apt-get install -y ${packages[*]} を実行します"
   DEBIAN_FRONTEND=noninteractive run_privileged apt-get install -y "${packages[@]}"
+}
+
+install_missing_deps_brew() {
+  local missing=("$@")
+  local packages=() cmd pkg
+
+  (( ${#missing[@]} > 0 )) || return 0
+
+  command -v brew &>/dev/null \
+    || err "macOS では Homebrew が必要です。先に https://brew.sh/ の手順で導入してください。"
+
+  heading "不足依存を自動インストール中 (Homebrew)"
+
+  for cmd in "${missing[@]}"; do
+    if pkg=$(pkg_for_cmd brew "$cmd"); then
+      packages+=("$pkg")
+    else
+      err "Homebrew で自動インストール対象外のコマンドです: $cmd"
+    fi
+  done
+
+  warn "不足依存: ${missing[*]}"
+  info "brew install ${packages[*]} を実行します"
+  HOMEBREW_NO_AUTO_UPDATE=1 brew install "${packages[@]}"
+}
+
+install_missing_deps() {
+  case "$(current_os)" in
+    Darwin) install_missing_deps_brew "$@" ;;
+    Linux)  install_missing_deps_apt "$@" ;;
+    *)      err "未対応の OS です: $(current_os)" ;;
+  esac
+}
+
+get_file_mode() {
+  local path="$1"
+
+  case "$(current_os)" in
+    Darwin) stat -f '%OLp' "$path" 2>/dev/null ;;
+    Linux)  stat -c '%a' "$path" 2>/dev/null ;;
+    *)      return 1 ;;
+  esac
 }
 
 # ---- 依存チェック -------------------------------------------------------
@@ -115,7 +163,7 @@ check_deps() {
   done
 
   if (( ${#missing[@]} > 0 )); then
-    install_missing_deps_apt "${missing[@]}"
+    install_missing_deps "${missing[@]}"
 
     local still_missing=()
     for cmd in "${missing[@]}"; do
@@ -127,15 +175,6 @@ check_deps() {
     done
     (( ${#still_missing[@]} == 0 )) || err "自動インストール後も不足しています: ${still_missing[*]}"
   fi
-
-  # GNU date -d が必要（Linux想定）
-  if ! date -d "2026-01-01T00:00:00Z" +%s &>/dev/null 2>&1; then
-    warn "GNU date (date -d) が見つかりません。coreutils の導入を試みます"
-    install_missing_deps_apt date
-    date -d "2026-01-01T00:00:00Z" +%s &>/dev/null 2>&1 \
-      || err "GNU date (date -d) が必要です。このスクリプトは Linux 向けです。"
-  fi
-  info "  GNU date … OK"
 }
 
 # ---- アンインストール --------------------------------------------------------------
@@ -174,7 +213,7 @@ install_helper() {
     install -m 600 /dev/null "$CONFIG_FILE"
     cat > "$CONFIG_FILE" <<'EOF'
 # GitHub App credential helper 設定
-# 下記の値を埋めた後、次を実行してください: git ls-remote https://github.com/<org>/<repo>.git
+# 下記の値を埋めた後、次を実行してください: git ls-remote https://github.com/<owner>/<repo>.git
 
 # GitHub App の Client ID（例: Iv23xxxxxxxxxxxxxxxx）
 GH_APP_CLIENT_ID=
@@ -182,8 +221,15 @@ GH_APP_CLIENT_ID=
 # GitHub App 秘密鍵(.pem)の絶対パス
 GH_APP_PEM_PATH=~/.config/gh-app/app.pem
 
-# GitHub Organization 名（例: acme-corp）
-GH_ORG=
+# GitHub Owner（Organization 名または個人ユーザー名）
+GH_OWNER=
+
+# Owner 種別（org / user / auto）
+# 未指定時は auto（org -> user の順で判定）
+GH_OWNER_TYPE=auto
+
+# 互換: 旧設定キー（未移行時のみ利用）
+# GH_ORG=
 EOF
     info "設定テンプレートを作成しました: ${CONFIG_FILE}"
     warn "要対応: ${CONFIG_FILE} を編集して値を設定してください"
@@ -198,7 +244,7 @@ EOF
     warn "  chmod 600 ${PEM_DEST}"
   else
     local pem_mode
-    pem_mode=$(stat -c '%a' "$PEM_DEST" 2>/dev/null || echo "unknown")
+    pem_mode=$(get_file_mode "$PEM_DEST" || echo "unknown")
     if [[ "$pem_mode" != "600" ]]; then
       chmod 600 "$PEM_DEST"
       warn "${PEM_DEST} の権限を修正しました（${pem_mode} -> 600）"
@@ -220,7 +266,7 @@ setup-gh-app-credential.sh は git_repo_list_with_origin ディレクトリ内�
   # ~/.local/bin が PATH になければ ~/.bashrc 等に追記
   if ! echo "$PATH" | tr ':' '\n' | grep -qx "$INSTALL_DIR"; then
     warn "${INSTALL_DIR} が \$PATH に含まれていません"
-    for rc in "${HOME}/.bashrc" "${HOME}/.bash_profile" "${HOME}/.profile"; do
+    for rc in "${HOME}/.zshrc" "${HOME}/.zprofile" "${HOME}/.bashrc" "${HOME}/.bash_profile" "${HOME}/.profile"; do
       if [[ -f "$rc" ]]; then
         if ! grep -q 'local/bin' "$rc"; then
           printf '\nexport PATH="%s:$PATH"  # Added by setup-gh-app-credential.sh\n' \
@@ -285,7 +331,10 @@ verify() {
     source "$CONFIG_FILE" 2>/dev/null || true
     [[ -n "${GH_APP_CLIENT_ID:-}" ]] || { warn "${CONFIG_FILE} の GH_APP_CLIENT_ID が空です"; (( issues++ )) || true; }
     [[ -n "${GH_APP_PEM_PATH:-}"   ]] || { warn "${CONFIG_FILE} の GH_APP_PEM_PATH が空です"; (( issues++ )) || true; }
-    [[ -n "${GH_ORG:-}"            ]] || { warn "${CONFIG_FILE} の GH_ORG が空です"; (( issues++ )) || true; }
+    if [[ -z "${GH_OWNER:-}" && -z "${GH_ORG:-}" ]]; then
+      warn "${CONFIG_FILE} の GH_OWNER が空です（互換: GH_ORG でも可）"
+      (( issues++ )) || true
+    fi
     (( issues == 0 )) && info "設定ファイル: 必須項目はすべて設定済みです"
   fi
 }
@@ -295,8 +344,9 @@ verify() {
 print_next_steps() {
   printf '\n\033[1;34m==> 次の手順\033[0m\n'
   printf '
-  1. Organization に GitHub App を作成:
-       https://github.com/organizations/<ORG>/settings/apps/new
+  1. Organization または個人アカウントに GitHub App を作成:
+       Organization: https://github.com/organizations/<ORG>/settings/apps/new
+       個人:         https://github.com/settings/apps/new
     必須権限: Contents (Read & Write), Metadata (Read-only, 自動)
     Webhook: "Active" のチェックを外す
 
@@ -312,11 +362,13 @@ print_next_steps() {
 
   設定する値:
     GH_APP_CLIENT_ID=<App settings で確認した Client ID>
-       GH_APP_PEM_PATH=%s
-    GH_ORG=<Organization 名>
+     GH_APP_PEM_PATH=%s
+     GH_OWNER=<Organization 名または個人ユーザー名>
+     GH_OWNER_TYPE=<org|user|auto（通常は auto）>
+     # 互換: GH_ORG=<Organization 名>
 
   5. 動作確認:
-       GIT_TERMINAL_PROMPT=0 git ls-remote https://github.com/<org>/<repo>.git
+       GIT_TERMINAL_PROMPT=0 git ls-remote https://github.com/<owner>/<repo>.git
 
   成功すると認証プロンプトなしで refs が表示されます。
 

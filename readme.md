@@ -1,7 +1,7 @@
 # GitHub App + git credential helper 設定ガイド
 
 このガイドは、GitHub App を使ってプライベートリポジトリへ無人格で clone/pull/push できるようにする手順です。  
-対象は Linux 環境です。  
+Linux と macOS を対象にしています。  
 このリポジトリの以下スクリプトを使います。  
 
 - setup-gh-app-credential.sh
@@ -13,7 +13,7 @@
 
 - GitHub App の Installation Access Token（ghs_...）は 1 時間で失効します
 - `git credential helper` が自動でトークンを再発行します
-- 1つの GitHub Organization 内であれば複数リポジトリに利用できます
+- 1つの GitHub Owner（Organization または個人アカウント）内であれば複数リポジトリに利用できます
 - 対象リポジトリは App の Install App 画面で選択できます
 
 ---
@@ -23,7 +23,7 @@
 ### 2-1. GitHub App を作成
 
 - GitHub にログイン
-- 対象 Organization の Settings を開く
+- 対象 Organization の Settings（または個人アカウントの Settings）を開く
 - Developer settings -> GitHub Apps -> New GitHub App
 
 入力例:
@@ -64,15 +64,27 @@ Create GitHub App を押す
 ### 2-5. App を対象リポジトリへインストール
 
 1. App 設定画面 -> Install App
-2. 対象 Organization で Install
+2. 対象 Organization または個人アカウントで Install
 3. Only select repositories を選択
 4. 利用したいリポジトリを複数選択して Install
 
 ---
 
-## 3. Linux 側のセットアップ
+## 3. セットアップ
 
-### 3-1. スクリプト実行
+### 3-1. 依存コマンド
+
+Linux (Debian/Ubuntu/WSL) では、`setup-gh-app-credential.sh` が不足依存を検出すると
+`apt-get` で自動インストールします。
+
+macOS では、Homebrew が必要です。スクリプトは不足依存を検出すると `brew install` を実行します。
+Homebrew が未導入なら、先に以下を実施してください。
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+```
+
+### 3-2. スクリプト実行
 
 GitHub App で無人格認証したいリポジトリで実行:
 
@@ -81,11 +93,12 @@ bash setup-gh-app-credential.sh
 ```
 
 このスクリプトは不足している依存コマンド（`openssl`, `curl`, `jq`, `git`）を自動検出し、
-必要なら `apt-get` で自動インストールします（Ubuntu/WSL 想定）。
+Linux では `apt-get`、macOS では Homebrew で導入します。
 
 - 非 root 実行時は `sudo` が必要です
 - 非 root 実行時はスクリプト実行中に `sudo` のパスワード入力を求められます
-- `sudo` が使えない環境では手動インストール案内を表示して終了します
+- Linux で `sudo` が使えない環境では手動インストール案内を表示して終了します
+- macOS では Homebrew が見つからない場合、導入案内を表示して終了します
 
 実行される内容:
 
@@ -94,7 +107,7 @@ bash setup-gh-app-credential.sh
 - `~/.local/bin/git-credential-gh-app` 配置
 - `~/.gitconfig` の `credential helper` 登録
 
-### 3-2. 秘密鍵を配置
+### 3-3. 秘密鍵を配置
 
 例:
 
@@ -103,7 +116,7 @@ cp ~/Downloads/your-app.private-key.pem ~/.config/gh-app/app.pem
 chmod 600 ~/.config/gh-app/app.pem
 ```
 
-### 3-3. 設定ファイル編集
+### 3-4. 設定ファイル編集
 
 編集:
 
@@ -116,7 +129,11 @@ nano ~/.config/gh-app/config
 ```txt
 GH_APP_CLIENT_ID=Iv23xxxxxxxxxxxxxxxx
 GH_APP_PEM_PATH=~/.config/gh-app/app.pem
-GH_ORG=your-org-name
+GH_OWNER=your-org-or-username
+GH_OWNER_TYPE=auto
+
+# 互換（旧設定）
+# GH_ORG=your-org-name
 ```
 
 ---
@@ -138,7 +155,7 @@ git config --global --get credential.https://github.com.helper
 ### 4-2. 認証テスト
 
 ```bash
-GIT_TERMINAL_PROMPT=0 git ls-remote https://github.com/your-org/your-private-repo.git
+GIT_TERMINAL_PROMPT=0 git ls-remote https://github.com/your-owner/your-private-repo.git
 ```
 
 成功時:  
@@ -147,7 +164,7 @@ refs が表示される（ユーザー名/パスワード入力なし）
 ### 4-3. clone/pull/push テスト
 
 ```bash
-git clone https://github.com/your-org/your-private-repo.git
+git clone https://github.com/your-owner/your-private-repo.git
 cd your-private-repo
 git pull
 git push
@@ -175,21 +192,21 @@ rm -f ~/.config/gh-app/token_cache
 
 ---
 
-## 6. 1つの Organization 内で複数リポジトリに使えるか
+## 6. 1つの Owner（Organization / 個人アカウント）内で複数リポジトリに使えるか
 
 使えます。  
-App を同じ Organization にインストールし、Install App で対象リポジトリを複数選択すれば、同じ helper 設定のまま利用できます。  
+App を同じ Owner（Organization または個人アカウント）にインストールし、Install App で対象リポジトリを複数選択すれば、同じ helper 設定のまま利用できます。  
 
 注意:  
 
 - App がインストールされていないリポジトリにはアクセスできません
-- 別 Organization へ跨る場合は設計を分けるのが安全です
+- 別 Owner（別 Organization / 別ユーザー）へ跨る場合は設計を分けるのが安全です
 
 ---
 
 ## 7. よくあるトラブル
 
-### 症状: could not read Username for https://github.com
+### 症状: `could not read Username for https://github.com`
 
 確認:  
 
@@ -202,14 +219,19 @@ App を同じ Organization にインストールし、Install App で対象リ�
 
 確認:  
 
-- GH_ORG が正しいか
-- App がその Organization にインストール済みか
+- GH_OWNER（または互換の GH_ORG）が正しいか
+- GH_OWNER_TYPE（org/user/auto）が意図どおりか
+- App がその Owner（Organization または個人アカウント）にインストール済みか
 - 対象リポジトリが Install App で選択済みか
 
-### 症状: date -d が使えない
+### 症状: Homebrew が見つからない
 
-この実装は Linux（GNU date）前提です。  
-macOS はそのままでは非対応です。
+macOS では Homebrew が必要です。  
+先に以下を実行してから、再度セットアップを実行してください。
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+```
 
 ### 症状: `#!/usr/bin/env: No such file or directory`
 
@@ -217,7 +239,7 @@ macOS はそのままでは非対応です。
 次で LF に変換して再実行してください。
 
 ```bash
-sed -i 's/\r$//' setup-gh-app-credential.sh
+perl -0pi -e 's/\r\n/\n/g' setup-gh-app-credential.sh
 bash setup-gh-app-credential.sh
 ```
 
@@ -229,6 +251,12 @@ bash setup-gh-app-credential.sh
 ```bash
 sudo apt-get update
 sudo apt-get install -y jq
+```
+
+macOS の場合:
+
+```bash
+brew install jq
 ```
 
 ---
@@ -256,3 +284,66 @@ bash setup-gh-app-credential.sh --uninstall
 rm -rf ~/.config/gh-app
 git config --global --unset credential.https://github.com.helper
 ```
+
+---
+
+## 10. GitHub App認証の切替（使用/不使用）
+
+この章は「削除」ではなく「運用中の切替」手順です。  
+完全に削除したい場合は、上の「9. アンインストール」を使ってください。
+
+### 10-1. グローバルで一時的に無効化（全リポジトリ）
+
+GitHub App helper を一時的に外して、別の認証方式（例: SSH、PAT）へ切り替えます。
+
+```bash
+git config --global --unset-all credential.https://github.com.helper
+rm -f ~/.config/gh-app/token_cache
+```
+
+ポイント:
+
+- `--unset-all` は github.com 用 helper 設定だけを外します
+- `token_cache` を削除すると、再有効化時に古いトークンを使いません
+- `~/.config/gh-app/config` と `.pem` は残るため、後で簡単に戻せます
+
+### 10-2. 再有効化（GitHub App に戻す）
+
+```bash
+bash setup-gh-app-credential.sh
+```
+
+既存の `~/.config/gh-app/config` と `~/.config/gh-app/app.pem` がある場合は再利用されます。
+
+### 10-3. リポジトリ単位で無効化（このリポジトリだけ）
+
+グローバル設定は維持しつつ、現在のリポジトリだけ GitHub App helper を無効化します。
+
+```bash
+git config --local credential.https://github.com.helper ""
+```
+
+戻す場合（local 設定を削除）:
+
+```bash
+git config --local --unset credential.https://github.com.helper
+```
+
+### 10-4. 切替確認コマンド
+
+```bash
+git config --global --get-all credential.https://github.com.helper
+git config --local --get credential.https://github.com.helper
+GIT_TERMINAL_PROMPT=0 git ls-remote https://github.com/your-owner/your-private-repo.git
+```
+
+確認の目安:
+
+- グローバル無効化後は `--get-all` の結果が空になる
+- local 無効化中は `--get` で空文字または値なしになる
+- 意図した認証方式で `ls-remote` が成功すれば切替完了
+
+### 10-5. セキュリティ注意
+
+- 一時無効化では `.pem` を通常削除しません（再有効化を容易にするため）
+- GitHub App の運用を終了する場合のみ「9. アンインストール」+ 設定ディレクトリ削除を実施してください
